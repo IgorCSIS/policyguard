@@ -392,4 +392,4 @@ to somebody.
 MIT. See [LICENSE](LICENSE).
 
 Built by Igor Lima. Python automation for East County and San Diego
-businesses. Portfolio: https://igorcsis.github.io/niftyai-portfolio/
+businesses. Portfolio: https://niftystudio.pages.dev/

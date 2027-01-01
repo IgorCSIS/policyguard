@@ -16,7 +16,7 @@ import "./style.css";
 import { PolicyEngine, type Report, type Verdict } from "./lib/engine.ts";
 import { parseRulePack, RulePackError, type Decision, type RulePack } from "./lib/rules.ts";
 
-const PORTFOLIO_URL = "https://igorcsis.github.io/niftyai-portfolio/";
+const PORTFOLIO_URL = "https://niftystudio.pages.dev/";
 const REPO_URL = "https://github.com/IgorCSIS/policyguard";
 const POLICY_URL = `${import.meta.env.BASE_URL}baseline.json`;
 const SAMPLE_URL = `${import.meta.env.BASE_URL}office-auth.log`;
