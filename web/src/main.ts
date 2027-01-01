@@ -1,530 +1,181 @@
 /**
- * PolicyGuard: the browser demo.
+ * PolicyGuard: the page.
  *
- * One screen. Paste log lines or load the sample, and every line comes back
- * labelled with the rule that decided and the automaton path that fired.
+ * Paste log lines and each one comes back as allow, alert or ignore, with the
+ * rule that decided and the path through the automaton. The engine in lib/ is a
+ * port of the Python package, and scripts/check-parity.mjs proves they agree.
  *
- * The engine under this is a port of the Python package, and
- * scripts/check-parity.mjs proves the two agree on the shipped sample. What
- * the page shows is what the Python CLI would say about the same log.
- *
- * Nothing is uploaded. The rule pack and the sample log are fetched from this
- * site's own folder on load, and after that the page makes no requests at all.
+ * Nothing is uploaded. The rules and the sample log load from this site's own
+ * folder, and after that the page makes no requests at all.
  */
-
 import "./style.css";
 import { PolicyEngine, type Report, type Verdict } from "./lib/engine.ts";
-import { parseRulePack, RulePackError, type Decision, type RulePack } from "./lib/rules.ts";
+import { DECISIONS, parseRulePack, type Decision, type RulePack } from "./lib/rules.ts";
 
-const PORTFOLIO_URL = "https://niftystudio.pages.dev/";
-const REPO_URL = "https://github.com/IgorCSIS/policyguard";
-const POLICY_URL = `${import.meta.env.BASE_URL}baseline.json`;
-const SAMPLE_URL = `${import.meta.env.BASE_URL}office-auth.log`;
-
-type Filter = Decision | "all";
-
-interface State {
-  pack: RulePack | null;
-  engine: PolicyEngine | null;
-  report: Report | null;
-  filter: Filter;
-  text: string;
-  notice: { kind: "info" | "error"; text: string } | null;
-  /** True while the rule pack is still being fetched and compiled. */
-  busy: boolean;
-  /** True for the frame between pressing a button and the verdicts existing. */
-  classifying: boolean;
-}
-
-const state: State = {
-  pack: null,
-  engine: null,
-  report: null,
-  filter: "all",
-  text: "",
-  notice: null,
-  busy: true,
-  classifying: false,
+const small = matchMedia("(max-width:1000px)");
+let SLOTS = small.matches ? 6 : 9;
+const SAY: Record<Decision, string> = { alert: "Alert", allow: "Allow", ignore: "Ignore" };
+const el = <T extends HTMLElement>(id: string): T => {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`#${id} not found`);
+  return node as T;
 };
+const make = (tag: string, cls = "", text = ""): HTMLElement => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.textContent = text;
+  return node;
+};
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
-const app = document.querySelector<HTMLDivElement>("#app");
-if (!app) throw new Error("#app not found");
+let pack: RulePack | null = null;
+let report: Report | null = null;
+let text = "", from = "";
+let page = 0;
+let picked: Verdict | null = null;
+const off = new Set<string>();
+const hidden = new Set<Decision>();
 
-/* ------------------------------------------------------------------ view */
+const shown = (): Verdict[] => report?.verdicts.filter((v) => !hidden.has(v.decision)) ?? [];
+const many = (n: number, one: string, more = `${one}s`): string => `${n.toLocaleString("en-US")} ${n === 1 ? one : more}`;
+function say(message: string, bad = false): void { el("status").textContent = message; el("status").classList.toggle("bad", bad); }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+/* ------------------------------------------------------------- the console */
+
+function draw(): void {
+  const list = shown(), pages = Math.max(1, Math.ceil(list.length / SLOTS));
+  page = Math.max(0, Math.min(page, pages - 1));
+  const visible = list.slice(page * SLOTS, page * SLOTS + SLOTS);
+  const had = document.activeElement?.closest("#lines") ? [...el("lines").querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
+  el("lines").replaceChildren(...visible.map((v) => {
+    const li = make("li"), b = make("button", v.decision) as HTMLButtonElement;
+    b.type = "button"; b.title = v.raw; b.setAttribute("aria-pressed", String(v === picked));
+    b.append(make("i", "", String(v.line)), make("span", "", v.raw), make("b", "", SAY[v.decision]));
+    b.onclick = () => pick(v);
+    li.append(b);
+    return li;
+  }));
+  if (had >= 0) el("lines").querySelectorAll("button")[had]?.focus();
+  el("none").hidden = visible.length > 0;
+  el("page").textContent = list.length ? `${page * SLOTS + 1} to ${page * SLOTS + visible.length} of ${list.length.toLocaleString("en-US")}` : "0 lines";
+  el<HTMLButtonElement>("prev").disabled = page === 0;
+  el<HTMLButtonElement>("next").disabled = page >= pages - 1;
+  for (const d of DECISIONS) el(`n-${d}`).textContent = `${SAY[d]} ${(report?.counts[d] ?? 0).toLocaleString("en-US")}`;
+  const alerts = report?.counts.alert ?? 0;
+  el("go").querySelector("span")!.textContent = alerts ? "Next alert" : "No alerts";
+  el("go").toggleAttribute("aria-disabled", !alerts);
 }
 
-function header(): string {
-  return `
-    <header class="border-b border-slate-700">
-      <div class="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4">
-        <div class="flex items-center gap-2.5">
-          <svg viewBox="0 0 32 32" class="h-7 w-7" aria-hidden="true">
-            <rect width="32" height="32" rx="7" fill="#0D141E"/>
-            <path d="M16 5.5 25 9v7.2c0 5.2-3.6 9.4-9 11.3-5.4-1.9-9-6.1-9-11.3V9z" fill="none" stroke="#2DD4BF" stroke-width="2.2" stroke-linejoin="round"/>
-            <circle cx="12.4" cy="15.4" r="1.9" fill="#2DD4BF"/>
-            <circle cx="19.6" cy="15.4" r="1.9" fill="#5EEAD4"/>
-            <path d="M14.3 15.4h3.4" stroke="#5EEAD4" stroke-width="1.6" stroke-linecap="round"/>
-          </svg>
-          <span class="font-semibold text-mist-50">PolicyGuard</span>
-        </div>
-        <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer"
-           class="text-sm text-mist-400 hover:text-teal-300">Source and CLI</a>
-      </div>
-    </header>`;
+/** The tablet: which rule, why, and the states it went through. The room turns with it. */
+function pick(v: Verdict | null): void {
+  picked = v;
+  el("stage").classList.toggle("alarm", v?.decision === "alert");
+  const slab = el("slab");
+  if (!v) { slab.replaceChildren(make("h3", "", "Pick a line"), make("p", "", "You will see the rule that decided it, and why.")); draw(); return; }
+  const path = make("p", "path"); path.setAttribute("aria-label", v.pathText);
+  (v.path.length ? v.path : [0]).forEach((q) => path.append(make("i", "", `q${q}`)));
+  path.append(make("b", "", v.ruleId === "default" ? "no rule" : "match"));
+  slab.replaceChildren(
+    make("p", `call ${v.decision}`, v.severity ? `${SAY[v.decision]}, ${v.severity}` : SAY[v.decision]),
+    make("h3", "", v.ruleLabel || "No rule matched"),
+    make("p", "why", v.ruleId === "default" ? "Nothing in the rules covers this line, so it is left alone." : v.reason), path);
+  draw();
+}
+function nextAlert(): void {
+  if (!report?.counts.alert) return;
+  hidden.delete("alert"); el<HTMLInputElement>("f-alert").checked = true;
+  const list = shown(), at = picked ? list.indexOf(picked) : -1;
+  const i = [...list.keys()].find((k) => k > at && list[k]?.decision === "alert") ?? list.findIndex((v) => v.decision === "alert");
+  page = Math.floor(i / SLOTS); pick(list[i] ?? null);
 }
 
-function hero(): string {
-  return `
-    <section class="mx-auto max-w-5xl px-5 pt-6 sm:pt-10">
-      <h1 class="text-2xl font-bold leading-tight tracking-tight text-mist-50 sm:text-3xl">
-        Paste a log. See allow, alert, or ignore with the rule that fired.
-      </h1>
-      <p class="mt-4 max-w-2xl leading-relaxed">
-        Paste log lines. Each one comes back labelled allow, alert, or ignore, with the rule and
-        the state path behind the decision.
-      </p>
-      <p class="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-mist-400">
-        <span class="badge badge-trust">Stays on this device</span>
-        <span>Educational demo. It classifies logs. It does not block, scan, or contact anything.</span>
-      </p>
-    </section>`;
+/* ------------------------------------------------------------ the log */
+
+function classify(): void {
+  if (!pack) return;
+  const rules = pack.rules.filter((r) => !off.has(r.ruleId));
+  const was = picked?.line;
+  report = new PolicyEngine({ ...pack, rules }).classifyText(text);
+  const n = report.verdicts.length, a = report.counts.alert;
+  say(`${from}: ${many(n, "line")}, ${a ? `${many(a, "alert")} worth a look` : "nothing worth an alert"}.${off.size ? ` ${many(off.size, "rule")} switched off.` : ""}`);
+  page = 0; picked = null;
+  const same = was === undefined ? undefined : report.verdicts.find((v) => v.line === was);
+  const first = same ?? report.verdicts.find((v) => v.decision === "alert") ?? report.verdicts[0] ?? null;
+  const at = first ? shown().indexOf(first) : -1;
+  if (at >= 0) page = Math.floor(at / SLOTS);
+  pick(first);
+}
+function take(next: string, name: string): boolean {
+  const clean = next.replace(/\r\n?/g, "\n");
+  if (!clean.trim()) { say("There are no lines in that.", true); return false; }
+  text = clean; from = name; picked = null; classify();
+  return true;
+}
+async function open(file: File): Promise<void> {
+  if (/\.(gz|zip|xlsx?|pdf|evtx|png|jpe?g)$/i.test(file.name)) { say(`${file.name} is not plain text. Unpack or export it as .log or .txt first.`, true); return; }
+  if (file.size > 8_000_000) { say(`${file.name} is over 8 MB. Try one day at a time.`, true); return; }
+  try { take(await file.text(), file.name); } catch { say(`${file.name} could not be read.`, true); }
+}
+const load = async (name: string): Promise<Response> => {
+  const r = await fetch(`${import.meta.env.BASE_URL}${name}`);
+  if (!r.ok) throw new Error(name);
+  return r;
+};
+async function sample(): Promise<void> {
+  try { take(await (await load("office-auth.log")).text(), "Sample office log"); } catch { say("The sample log could not be loaded. Check your connection, or paste your own lines.", true); }
 }
 
-function inputPanel(): string {
-  const packLine = state.pack
-    ? `${escapeHtml(state.pack.name)}, ${state.pack.rules.length} rules`
-    : "Loading rules\u2026";
+small.addEventListener("change", () => { const first = page * SLOTS; SLOTS = small.matches ? 6 : 9; page = Math.floor(first / SLOTS); draw(); });
 
-  // While the pack is loading there is nothing useful either button can do,
-  // so they say so rather than looking live and swallowing a click.
-  const classifyLabel = state.busy
-    ? "Loading rules\u2026"
-    : state.classifying
-      ? "Classifying\u2026"
-      : "Classify these lines";
-  const sampleLabel = state.busy ? "Loading rules\u2026" : "Load sample and classify";
+/* ------------------------------------------------------------ the rules */
 
-  const waiting = state.busy || state.classifying;
-  const hasText = state.text.trim() !== "";
-
-  // Whichever action is actually useful right now is the filled one. With an
-  // empty box that is loading the sample; with text in it, classifying what
-  // is there. Nothing moves, only the emphasis changes.
-  const classifyTone = hasText ? "btn-primary" : "btn-ghost";
-  const sampleTone = hasText ? "btn-ghost" : "btn-primary";
-
-  return `
-    <section class="mx-auto mt-5 max-w-5xl px-5 sm:mt-8">
-      <div class="card p-4 sm:p-5" aria-busy="${waiting}">
-        <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="text-sm font-semibold text-mist-50">Log lines</h2>
-          <span class="font-mono text-xs text-mist-400">${packLine}</span>
-        </div>
-        <label class="sr-only" for="log-input">Log lines to classify</label>
-        <textarea id="log-input" rows="7" spellcheck="false"
-          class="mt-3 h-24 w-full rounded-lg border border-slate-600 bg-slate-950 p-3 font-mono
-                 text-xs leading-relaxed text-mist-200 placeholder:text-mist-400/60
-                 focus:border-teal-400 sm:h-auto"
-          placeholder="Sep 19 01:20:02 vpn-gw sshd[4001]: Failed password for invalid user admin from 203.0.113.42 port 55102 ssh2">${escapeHtml(state.text)}</textarea>
-        <div class="mt-4 flex flex-wrap gap-2">
-          <button id="load-sample" type="button" class="btn ${sampleTone}" ${waiting ? "disabled" : ""}>
-            ${sampleLabel}
-          </button>
-          <button id="classify" type="button" class="btn ${classifyTone}"
-                  ${waiting || !hasText ? "disabled" : ""}>
-            ${classifyLabel}
-          </button>
-          <button id="clear" type="button" class="btn btn-ghost" ${hasText ? "" : "disabled"}>Clear</button>
-        </div>
-      </div>
-    </section>`;
+function rules(): void {
+  if (!pack) return;
+  el("rules").replaceChildren(...pack.rules.map((r) => {
+    const li = make("li"), label = make("label"), box = document.createElement("input");
+    box.type = "checkbox"; box.checked = true;
+    box.onchange = () => { if (box.checked) off.delete(r.ruleId); else off.add(r.ruleId); classify(); };
+    const words = make("span"); words.append(make("b", "", r.label), make("small", "", r.description));
+    label.append(box, words, make("em", r.decision, r.threshold > 1 ? `${SAY[r.decision]} at ${r.threshold}` : SAY[r.decision]));
+    li.append(label);
+    return li;
+  }));
+}
+function save(): void {
+  if (!report) return;
+  const q = (v: string): string => `"${(/^[=+@\t-]/.test(v) ? `'${v}` : v).replace(/"/g, '""')}"`;
+  const rows = report.verdicts.map((v) => [String(v.line), v.decision, v.severity, v.ruleId, v.reason, v.pathText, v.raw].map(q).join(","));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([["line,decision,severity,rule,reason,path,log", ...rows].join("\r\n")], { type: "text/csv" }));
+  a.download = "policyguard.csv"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function noticeBlock(): string {
-  if (!state.notice) return "";
-  const tone =
-    state.notice.kind === "error"
-      ? "border-verdict-alert/40 bg-verdict-alert-bg text-verdict-alert"
-      : "border-slate-600 bg-slate-900 text-mist-200";
-  return `
-    <section class="mx-auto mt-5 max-w-5xl px-5">
-      <p role="status" class="rounded-card border px-4 py-3 text-sm ${tone}">${escapeHtml(state.notice.text)}</p>
-    </section>`;
-}
+/* --------------------------------------------------------------- wiring */
 
-function summary(): string {
-  const report = state.report;
-  if (!report) return "";
-  const order: Decision[] = ["alert", "allow", "ignore"];
-  const tabs = (["all", ...order] as Filter[])
-    .map((filter) => {
-      const count = filter === "all" ? report.verdicts.length : report.counts[filter];
-      const text = filter === "all" ? `All ${count}` : `${filter} ${count}`;
-      return `<button type="button" class="filter-tab" data-filter="${filter}"
-                aria-pressed="${state.filter === filter}">${text}</button>`;
-    })
-    .join("");
+el("go").onclick = nextAlert;
+el("prev").onclick = () => { page -= 1; draw(); };
+el("next").onclick = () => { page += 1; draw(); };
+el("save").onclick = save;
+el("use-sample").onclick = () => void sample();
+for (const d of DECISIONS) el<HTMLInputElement>(`f-${d}`).onchange = (e) => {
+  if ((e.target as HTMLInputElement).checked) hidden.delete(d); else hidden.add(d);
+  page = 0; draw();
+};
+const file = el<HTMLInputElement>("file");
+file.onchange = () => { const f = file.files?.[0]; if (f) void open(f); file.value = ""; };
+const desk = el("desk");
+desk.addEventListener("dragover", (e) => { e.preventDefault(); desk.classList.add("over"); });
+desk.addEventListener("dragleave", (e) => { if (!desk.contains(e.relatedTarget as Node | null)) desk.classList.remove("over"); });
+desk.addEventListener("drop", (e) => { e.preventDefault(); desk.classList.remove("over"); const f = e.dataTransfer?.files[0]; if (f) void open(f); });
+const toggle = (show: boolean): void => { el("paste").hidden = !show; el("paste-open").setAttribute("aria-expanded", String(show)); };
+el("paste-open").onclick = () => { toggle(el("paste").hidden); if (!el("paste").hidden) el("paste-box").focus(); };
+el("paste").onsubmit = (e) => {
+  e.preventDefault();
+  if (take(el<HTMLTextAreaElement>("paste-box").value, "Your lines")) { toggle(false); desk.scrollIntoView({ behavior: calm.matches ? "auto" : "smooth" }); }
+};
+const links = [...document.querySelectorAll<HTMLAnchorElement>('.top nav a[href^="#"]')];
+const eye = new IntersectionObserver((seen) => seen.forEach((e) => links.find((x) => x.hash === `#${e.target.id}`)?.toggleAttribute("aria-current", e.isIntersecting)), { rootMargin: "-45% 0px -50%" });
+links.forEach((a) => eye.observe(el(a.hash.slice(1))));
 
-  // Sticky, because the filter is what somebody reaches for after scrolling
-  // half of sixty six verdicts, and scrolling back up to find it is friction
-  // for no reason.
-  return `
-    <section class="sticky top-0 z-20 mx-auto mt-8 max-w-5xl px-5">
-      <div class="summary-bar rounded-card border border-slate-700 bg-slate-950/95 p-3 backdrop-blur"
-           data-active-filter="${state.filter}">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h2 class="text-sm font-semibold text-mist-50">${report.verdicts.length} lines classified</h2>
-          <div class="flex flex-wrap rounded-lg border border-slate-700 p-0.5">${tabs}</div>
-        </div>
-        ${
-          state.filter === "all"
-            ? ""
-            : `<p class="mt-2 text-xs text-mist-400">Showing ${escapeHtml(state.filter)} only.
-                 <button id="clear-filter" type="button"
-                   class="underline underline-offset-2 hover:text-teal-300">Show all</button></p>`
-        }
-      </div>
-    </section>`;
-}
-
-/**
- * The automaton's size, and what the model actually is.
- *
- * Both are interesting and neither belongs in front of somebody who has not
- * classified anything yet, so they sit behind a toggle underneath the
- * results where a curious reader will find them and nobody else has to.
- */
-function howItWorks(): string {
-  const report = state.report;
-  if (!report) return "";
-  return `
-    <section class="mx-auto mt-2 max-w-5xl px-5 pb-16">
-      <details class="detail-toggle card p-4">
-        <summary>How it works</summary>
-        <div class="mt-3 space-y-3 text-sm leading-relaxed text-mist-400">
-          <p>
-            Every rule is a sequence of tokens. All of them are compiled once into a single
-            deterministic finite automaton, so matching a line costs one table lookup per word
-            and does not get slower as rules are added.
-          </p>
-          <p>
-            This pack compiled to
-            <span class="font-mono text-xs text-teal-300">${escapeHtml(report.automaton)}</span>.
-          </p>
-          <p>
-            The same rules run as a Python command line tool, and a parity check proves both
-            give identical answers on the sample.
-            <a href="${REPO_URL}" target="_blank" rel="noopener noreferrer"
-               class="text-teal-300 underline underline-offset-2">Source and CLI</a>.
-          </p>
-        </div>
-      </details>
-    </section>`;
-}
-
-function verdictRow(verdict: Verdict): string {
-  const severity =
-    verdict.severity && verdict.decision === "alert"
-      ? `<span class="font-mono text-[0.7rem] text-mist-400">${escapeHtml(verdict.severity)}</span>`
-      : "";
-
-  // The human sentence sits in the summary row, so a reader gets the reason
-  // without opening anything. The state path is the detail, one tap away,
-  // which is what keeps eight verdicts readable on a phone.
-  return `
-    <li class="card verdict-${verdict.decision}-edge p-4">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="font-mono text-xs text-mist-400">line ${verdict.line}</span>
-        <span class="badge badge-${verdict.decision}">${verdict.decision}</span>
-        <span class="text-sm font-semibold text-mist-50">${escapeHtml(verdict.ruleLabel || "no rule matched")}</span>
-        ${severity}
-        <span class="font-mono text-[0.7rem] text-mist-400">${escapeHtml(verdict.ruleId)}</span>
-      </div>
-      <pre class="mt-2.5 overflow-x-auto whitespace-pre-wrap break-words rounded border border-slate-700 bg-slate-950 p-2.5 font-mono text-xs leading-relaxed text-mist-200">${escapeHtml(verdict.raw)}</pre>
-      <details class="detail-toggle mt-2.5">
-        <summary>${escapeHtml(verdict.reason)}</summary>
-        <p class="mt-2 overflow-x-auto font-mono text-xs text-teal-300">${escapeHtml(verdict.pathText)}</p>
-      </details>
-    </li>`;
-}
-
-function results(): string {
-  const report = state.report;
-  if (!report) return "";
-
-  const shown =
-    state.filter === "all"
-      ? report.verdicts
-      : report.verdicts.filter((verdict) => verdict.decision === state.filter);
-
-  if (shown.length === 0) {
-    return `
-      <section class="mx-auto mt-5 max-w-5xl px-5">
-        <p class="card p-8 text-center text-mist-400">
-          No ${escapeHtml(state.filter)} lines in this log. Switch back to All to see the rest.
-        </p>
-      </section>`;
-  }
-
-  return `
-    <section id="results" class="mx-auto mt-5 max-w-5xl px-5">
-      <ul class="grid gap-3">${shown.map(verdictRow).join("")}</ul>
-    </section>`;
-}
-
-/**
- * What the page shows before anything has been classified.
- *
- * The three chips are the point. A stranger sees the verdict vocabulary and
- * its colours before pressing anything, so the first screen of results is
- * already familiar rather than a wall of new labels. They are plain spans:
- * nothing here is clickable, because nothing here should invite a click.
- */
-function emptyState(): string {
-  if (state.report || state.busy) return "";
-  const chips: [Decision, string][] = [
-    ["alert", "worth a person looking"],
-    ["allow", "known good, on purpose"],
-    ["ignore", "real, and not interesting"],
-  ];
-  return `
-    <section class="mx-auto mt-5 max-w-5xl px-5 pb-16">
-      <div class="card p-8 text-center">
-        <p class="text-mist-200">Nothing classified yet.</p>
-        <p class="mt-2 text-sm text-mist-400">
-          Load the sample to see all three verdicts, or paste your own lines above.
-          Syslog and auth.log shapes work best, because that is what the shipped rules describe.
-        </p>
-        <ul class="mt-6 flex flex-wrap items-center justify-center gap-3">
-          ${chips
-            .map(
-              ([decision, meaning]) => `
-            <li class="flex items-center gap-2">
-              <span class="badge badge-sample badge-${decision}">${decision}</span>
-              <span class="text-xs text-mist-400">${meaning}</span>
-            </li>`,
-            )
-            .join("")}
-        </ul>
-      </div>
-    </section>`;
-}
-
-function footer(): string {
-  return `
-    <footer class="border-t border-slate-700">
-      <div class="mx-auto flex max-w-5xl flex-col gap-3 px-5 py-8 text-sm text-mist-400 sm:flex-row sm:items-center sm:justify-between">
-        <p>Classifies logs. Never blocks, scans, or contacts anything.</p>
-        <div class="flex flex-wrap gap-4">
-          <span>Educational demo. Defensive classification only.</span>
-          <a href="${PORTFOLIO_URL}" target="_blank" rel="noopener noreferrer" class="hover:text-teal-300">
-            Built by Igor Lima
-          </a>
-        </div>
-      </div>
-    </footer>`;
-}
-
-function render(): void {
-  if (!app) return;
-  app.innerHTML = [
-    header(),
-    hero(),
-    inputPanel(),
-    noticeBlock(),
-    summary(),
-    results(),
-    howItWorks(),
-    emptyState(),
-    footer(),
-  ].join("");
-  bind();
-}
-
-/* --------------------------------------------------------------- behavior */
-
-function classifyCurrentText(): void {
-  if (!state.engine) {
-    state.notice = {
-      kind: "error",
-      text: "The rule pack has not loaded yet. Give it a moment and try again.",
-    };
-    render();
-    return;
-  }
-
-  const field = document.querySelector<HTMLTextAreaElement>("#log-input");
-  state.text = field?.value ?? state.text;
-
-  // Only a genuinely empty box is an error. A box holding whitespace or a
-  // line nothing matches is a perfectly good thing to classify, and saying
-  // otherwise would be lying about the tool.
-  if (state.text.trim() === "") {
-    state.report = null;
-    state.notice = { kind: "error", text: "Paste some log lines first, or load the sample." };
-    render();
-    return;
-  }
-
-  state.classifying = true;
-  state.notice = { kind: "info", text: "Classifying..." };
-  render();
-
-  // One frame of real feedback before the work. Classification is fast
-  // enough that the label would otherwise never paint, and a button that
-  // flashes nothing looks broken on a slow machine rather than instant.
-  window.requestAnimationFrame(() => {
-    const engine = state.engine;
-    if (!engine) return;
-
-    state.report = engine.classifyText(state.text);
-    // Back to All on every run, so a filter left on from last time cannot
-    // make a fresh log look empty.
-    state.filter = "all";
-    state.classifying = false;
-
-    const counts = state.report.counts;
-    state.notice = {
-      kind: "info",
-      text:
-        `${state.report.verdicts.length} lines classified: ` +
-        `${counts.alert} alert, ${counts.allow} allow, ${counts.ignore} ignore.`,
-    };
-    render();
-
-    document.getElementById("results")?.scrollIntoView({
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-      block: "start",
-    });
-  });
-}
-
-async function loadSample(): Promise<void> {
-  try {
-    const response = await fetch(SAMPLE_URL);
-    if (!response.ok) throw new Error(String(response.status));
-    state.text = await response.text();
-    state.notice = null;
-    render();
-    classifyCurrentText();
-  } catch {
-    state.notice = {
-      kind: "error",
-      text: "The sample log could not be loaded. Paste your own lines instead.",
-    };
-    render();
-  }
-}
-
-/**
- * Enable or disable the controls that only make sense with text present.
- *
- * Called on every keystroke, so it edits the two buttons in place instead of
- * re-rendering. Classify with an empty box would do nothing but show an
- * error, and a control that can only fail should not look ready.
- */
-function syncTextDependentButtons(): void {
-  const hasText = state.text.trim() !== "";
-  const classify = document.querySelector<HTMLButtonElement>("#classify");
-  const clear = document.querySelector<HTMLButtonElement>("#clear");
-  if (classify) {
-    classify.disabled = !hasText || state.busy || state.classifying;
-    classify.classList.toggle("btn-primary", hasText);
-    classify.classList.toggle("btn-ghost", !hasText);
-  }
-  const sample = document.querySelector<HTMLButtonElement>("#load-sample");
-  if (sample) {
-    sample.classList.toggle("btn-primary", !hasText);
-    sample.classList.toggle("btn-ghost", hasText);
-  }
-  if (clear) clear.disabled = !hasText;
-}
-
-function bind(): void {
-  if (!app) return;
-
-  app.querySelector<HTMLButtonElement>("#classify")?.addEventListener("click", classifyCurrentText);
-  app.querySelector<HTMLButtonElement>("#load-sample")?.addEventListener("click", () => void loadSample());
-
-  app.querySelector<HTMLButtonElement>("#clear")?.addEventListener("click", () => {
-    state.text = "";
-    state.report = null;
-    state.notice = null;
-    render();
-    document.getElementById("log-input")?.focus();
-  });
-
-  const field = app.querySelector<HTMLTextAreaElement>("#log-input");
-  field?.addEventListener("input", () => {
-    // Kept in state so a re-render does not throw away what was typed.
-    state.text = field.value;
-    // Toggled directly rather than by re-rendering, because re-rendering the
-    // panel while somebody is typing in it would take the caret with it.
-    syncTextDependentButtons();
-  });
-
-  app.querySelector<HTMLButtonElement>("#clear-filter")?.addEventListener("click", () => {
-    state.filter = "all";
-    render();
-  });
-
-  // button[data-filter], not [data-filter]. The summary container used to
-  // carry the same attribute to describe the active filter, which meant this
-  // bound the container too and every click bubbled into a no-op reset.
-  app.querySelectorAll<HTMLButtonElement>("button[data-filter]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.filter = (button.dataset.filter as Filter | undefined) ?? "all";
-      render();
-    });
-  });
-}
-
-/**
- * How long the loading state stays up even when there is nothing to wait for.
- *
- * The rule pack is a small file served from the same origin, so on a warm
- * cache it arrives in a few milliseconds and the busy state would flicker
- * past unseen. A state nobody can see is a state nobody can trust, and the
- * flicker itself reads as a glitch. This holds it just long enough to
- * register as deliberate.
- */
-const MINIMUM_BOOT_PAINT_MS = 180;
-
-/** Resolve after a delay, so the boot state is visible rather than implied. */
-function pause(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-}
-
-/** Fetch the rule pack this demo enforces, then let the buttons work. */
-async function boot(): Promise<void> {
-  const started = performance.now();
-  try {
-    const response = await fetch(POLICY_URL);
-    if (!response.ok) throw new Error(String(response.status));
-    state.pack = parseRulePack(await response.json());
-    state.engine = new PolicyEngine(state.pack);
-  } catch (error) {
-    state.notice = {
-      kind: "error",
-      text:
-        error instanceof RulePackError
-          ? `The rule pack is not valid: ${error.message}`
-          : "The rule pack could not be loaded, so nothing can be classified right now.",
-    };
-  } finally {
-    const elapsed = performance.now() - started;
-    if (elapsed < MINIMUM_BOOT_PAINT_MS) await pause(MINIMUM_BOOT_PAINT_MS - elapsed);
-    state.busy = false;
-    render();
-  }
-}
-
-render();
-void boot();
+pick(null);
+try { pack = parseRulePack(await (await load("baseline.json")).json()); rules(); await sample(); } catch { say("The rules could not be loaded. Check your connection and reload the page.", true); }

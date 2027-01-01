@@ -3,19 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#080D14" />
+    <meta name="theme-color" content="#061513" />
     <title>PolicyGuard: label log lines allow, alert, or ignore</title>
     <meta
       name="description"
       content="Paste log lines and see each one labelled allow, alert, or ignore, with the rule and the state path behind the decision. Runs entirely in your browser. Nothing uploaded."
     />
     <meta name="author" content="Igor Lima" />
-    <link rel="canonical" href="https://igorcsis.github.io/policyguard/" />
-    <link rel="icon" type="image/svg+xml" href="/policyguard/favicon.svg" />
+    <link rel="canonical" href="https://nifty-policyguard.pages.dev/" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 
     <!--
-      Absolute URLs on purpose. Scrapers do not resolve relative paths, and a
-      Vite base of /policyguard/ makes that easy to get wrong.
+      Absolute URLs on purpose. Scrapers do not resolve relative paths.
     -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="PolicyGuard" />
@@ -24,13 +23,13 @@
       property="og:description"
       content="Policy rules compiled into a deterministic finite automaton. Paste log lines and see each one labelled allow, alert, or ignore with the state path that decided it."
     />
-    <meta property="og:url" content="https://igorcsis.github.io/policyguard/" />
-    <meta property="og:image" content="https://igorcsis.github.io/policyguard/og-image.png" />
+    <meta property="og:url" content="https://nifty-policyguard.pages.dev/" />
+    <meta property="og:image" content="https://nifty-policyguard.pages.dev/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta
       property="og:image:alt"
-      content="Three log lines badged alert, allow and ignore, each with the automaton path that decided it."
+      content="It reads every line so you don’t have to. The PolicyGuard mark in steel and mint light."
     />
 
     <meta name="twitter:card" content="summary_large_image" />
@@ -39,14 +38,14 @@
       name="twitter:description"
       content="Policy rules compiled into a deterministic finite automaton. Runs entirely in your browser, with a matching Python command line tool."
     />
-    <meta name="twitter:image" content="https://igorcsis.github.io/policyguard/og-image.png" />
+    <meta name="twitter:image" content="https://nifty-policyguard.pages.dev/og-image.png" />
 
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "WebApplication",
         "name": "PolicyGuard",
-        "url": "https://igorcsis.github.io/policyguard/",
+        "url": "https://nifty-policyguard.pages.dev/",
         "description": "A free browser tool that classifies log lines against policy rules compiled into a deterministic finite automaton, labelling each line allow, alert, or ignore with the state path that decided it.",
         "applicationCategory": "SecurityApplication",
         "operatingSystem": "Any",
@@ -69,7 +68,7 @@
           "Matching Python command line tool with a parity check",
           "Runs entirely in the browser with nothing uploaded"
         ],
-        "image": "https://igorcsis.github.io/policyguard/og-image.png"
+        "image": "https://nifty-policyguard.pages.dev/og-image.png"
       }
     </script>
     <!--
@@ -78,43 +77,73 @@
       somebody's log is on screen.
     -->
   </head>
-  <body class="bg-slate-950 text-mist-200 antialiased">
-    <!--
-      The heading and intro are repeated word for word from hero() in
-      src/main.ts, which replaces this the moment it boots. Without it the
-      document has no text at all, so a link shared anywhere would unfurl as
-      a blank page. If you change one, change the other.
-    -->
-    <div id="app">
-      <section class="mx-auto max-w-5xl px-5 pt-6 sm:pt-10">
-        <h1 class="text-2xl font-bold leading-tight tracking-tight text-mist-50 sm:text-3xl">
-          Paste a log. See allow, alert, or ignore with the rule that fired.
-        </h1>
-        <p class="mt-4 max-w-2xl leading-relaxed">
-          Paste log lines. Each one comes back labelled allow, alert, or ignore, with the rule and
-          the state path behind the decision.
-        </p>
-        <p class="mt-3 text-sm text-mist-400">
-          Educational demo. It classifies logs. It does not block, scan, or contact anything.
-        </p>
+  <body>
+    <a class="skip" href="#desk">Skip to the tool</a>
+    <header class="top">
+      <a class="brand" href="#top"><img src="mark.svg" alt="" width="44" height="44" /><span>PolicyGuard</span></a>
+      <nav aria-label="Main"><a href="#rulebook">The rules</a><a href="#facts">What it won’t do</a><a href="https://niftystudio.pages.dev/">Nifty Studio</a></nav>
+      <a class="key" href="#desk"><span>Try it</span></a>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <img src="/src/img/hero.webp" alt="" width="2000" height="1125" fetchpriority="high" />
+        <div>
+          <h1>It reads every line. You read the ones that matter.</h1>
+          <p>Open a server log. Each line comes back as allow, alert or ignore, with the rule that decided it in plain words.</p>
+          <a class="key" href="#desk"><span>Try it with your log</span></a>
+        </div>
       </section>
-    </div>
 
-    <noscript>
-      <div style="max-width: 34rem; margin: 2rem auto; padding: 0 1.25rem; font-family: system-ui, sans-serif; line-height: 1.6; color: #c9d4e0">
-        <h2 style="color: #f6f8fa; font-size: 1.25rem; margin: 0 0 0.75rem">This demo needs JavaScript</h2>
-        <p style="margin: 0 0 1rem">
-          The whole classifier runs in your browser, which is how a pasted log stays on your own
-          machine instead of being uploaded to a server. With JavaScript off there is nothing left
-          to do the work.
-        </p>
-        <p style="margin: 0">
-          The Python command line version needs no browser at all:
-          <code style="color: #5eead4">python -m policyguard</code>
-        </p>
-      </div>
-    </noscript>
+      <section class="desk scene" id="desk">
+        <div class="lead">
+          <div><h2>Every line, and why.</h2><p class="status" id="status" role="status"></p></div>
+          <div class="feed">
+            <button class="text" id="paste-open" type="button" aria-expanded="false" aria-controls="paste">Paste lines</button>
+            <button class="text" id="use-sample" type="button">Use the sample log</button>
+            <label class="key"><input id="file" type="file" accept=".log,.txt,text/plain" /><span>Open your log</span></label>
+          </div>
+        </div>
+        <form class="paste" id="paste" hidden>
+          <label for="paste-box">Paste any lines from an auth, VPN or system log</label>
+          <textarea class="slot" id="paste-box" rows="6" spellcheck="false"></textarea>
+          <button class="key small" type="submit"><span>Read these</span></button>
+        </form>
+        <div class="stage" id="stage">
+          <picture><img class="room" src="/src/img/room-ok.webp" alt="" width="2560" height="1314" /></picture>
+          <picture class="red" aria-hidden="true"><img class="room" src="/src/img/room-alert.webp" alt="" width="2560" height="1314" /></picture>
+          <div class="console"><ol id="lines"></ol><p id="none" hidden>Nothing here with these boxes ticked.</p></div>
+          <div class="slab" id="slab" aria-live="polite"></div>
+          <button class="key" id="go" type="button"><span>Next alert</span></button>
+        </div>
+        <div class="acts">
+          <span class="pager"><button type="button" id="prev" aria-label="Earlier lines">Back</button><span id="page"></span><button type="button" id="next" aria-label="More lines">More</button></span>
+          <label><input type="checkbox" id="f-alert" checked /><span id="n-alert">Alert</span></label>
+          <label><input type="checkbox" id="f-allow" checked /><span id="n-allow">Allow</span></label>
+          <label><input type="checkbox" id="f-ignore" checked /><span id="n-ignore">Ignore</span></label>
+          <button class="text" id="save" type="button">Download the answers</button>
+        </div>
+      </section>
 
+      <section class="rulebook" id="rulebook">
+        <h2>The rules, in plain sight.</h2>
+        <p>Untick one and the log above is read again without it.</p>
+        <div class="plate"><ul id="rules"></ul></div>
+        <p class="note">An allow beats an alert on the same line, so a login you expect never cries wolf. The rules are one readable file you can edit.</p>
+      </section>
+
+      <section class="facts" id="facts">
+        <h2>It reads. It never reaches out.</h2>
+        <ul>
+          <li><h3>It blocks nothing</h3><p>This sorts a text file. It is a demonstration, not a security product, and it cannot stop or contact anyone.</p></li>
+          <li><h3>Your log stays put</h3><p>The file is read in this browser. It is never uploaded, and there is no account.</p></li>
+          <li><h3>Same log, same answers</h3><p>The rules compile into one fixed map of states. The path on the tablet is the exact route each line took.</p></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer><p>Built by Igor Lima in El Cajon. The sample log is invented, down to the addresses.</p><p><a href="https://github.com/IgorCSIS/policyguard">Source, and a command line version</a></p></footer>
+    <noscript><p class="noscript">This tool runs in your browser, so it needs JavaScript turned on.</p></noscript>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

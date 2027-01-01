@@ -1,13 +1,7 @@
 import { defineConfig } from "vite";
 
-/**
- * Vite config.
- *
- * `base` has to match the repository name for GitHub Pages. Deploying to
- * <user>.github.io/<repo> means every asset URL carries that prefix, and
- * getting it wrong produces a page that works locally and 404s in production.
- */
+/** The base is relative, so one build works on GitHub Pages and anywhere else. */
 export default defineConfig({
-  base: "/policyguard/",
-  build: { target: "es2022" },
+  base: "./",
+  build: { target: "es2022", assetsInlineLimit: 0 },
 });
