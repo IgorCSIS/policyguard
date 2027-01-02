@@ -1,5 +1,5 @@
-# A Nifty Studio site by Igor Lima
-# https://niftystudio.pages.dev/
+# A Lima Lane site by Igor Lima
+# https://limalane.com/
 #
 # Search engines and AI search are welcome to read this site, quote it
 # briefly and link to it. The design, artwork and writing belong to
