@@ -28,7 +28,7 @@ cd web && npm ci && npm run dev
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+All rights reserved. See [LICENSE](LICENSE).
 
 ---
 
